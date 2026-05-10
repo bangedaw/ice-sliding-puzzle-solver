@@ -1,0 +1,35 @@
+Algoritma             : A* (A-Star Search)
+Heuristik             : H2 - Checkpoint Chain
+Solusi Yang Ditemukan : URD
+Cost dari Solusi      : 23
+
+Initial
+XXXXXXX
+X***0*X
+X*****X
+XZ***OX
+XXXXXXX
+
+Step 1 : U
+XXXXXXX
+XZ**0*X
+X*****X
+X****OX
+XXXXXXX
+
+Step 2 : R
+XXXXXXX
+X****ZX
+X*****X
+X****OX
+XXXXXXX
+
+Step 3 : D
+XXXXXXX
+X*****X
+X*****X
+X****ZX
+XXXXXXX
+
+>> Waktu eksekusi: 0 ms
+>> Banyak iterasi yang dilakukan: 5 iterasi

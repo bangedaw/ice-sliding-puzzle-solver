@@ -1,7 +1,10 @@
 package gui
 
 import (
+	"bufio"
 	"fmt"
+	"os"
+	"strings"
 
 	"Tucil3_13524036/core"
 	"Tucil3_13524036/core/algorithms"
@@ -9,7 +12,6 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/storage"
-	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -21,9 +23,11 @@ type inputPanel struct {
 	algoSel   *widget.Select
 	heurSel   *widget.Select
 	solveBtn  *widget.Button
+	saveBtn   *widget.Button
 	statusLbl *widget.Label
 
 	loadedBoard *core.Board
+	lastResult  *core.SolveResult
 	content     *fyne.Container
 }
 
@@ -40,7 +44,7 @@ func (ip *inputPanel) build() {
 	ip.pathEntry.SetPlaceHolder("Path ke file puzzle .txt …")
 	ip.pathEntry.OnChanged = func(_ string) { ip.loadedBoard = nil }
 
-	browseBtn := widget.NewButtonWithIcon("Buka", theme.FolderOpenIcon(), func() {
+	browseBtn := widget.NewButton("📂 Buka", func() {
 		fd := dialog.NewFileOpen(func(rc fyne.URIReadCloser, err error) {
 			if err != nil || rc == nil {
 				return
@@ -58,7 +62,7 @@ func (ip *inputPanel) build() {
 
 	heurOpts := []string{
 		"H1 - Manhattan",
-		"H2 - Checkpoint Chain",
+		"H2 - Checkpoint Chain  ★",
 		"H3 - Euclidean",
 	}
 	ip.heurSel = widget.NewSelect(heurOpts, nil)
@@ -75,20 +79,23 @@ func (ip *inputPanel) build() {
 	ip.algoSel.SetSelected("A*")
 
 	algoRow := container.NewGridWithColumns(4,
-		widget.NewLabelWithStyle("Algo", fyne.TextAlignTrailing,
-			fyne.TextStyle{}),
+		widget.NewLabelWithStyle("Algoritma:", fyne.TextAlignTrailing,
+			fyne.TextStyle{Bold: true}),
 		ip.algoSel,
-		widget.NewLabelWithStyle("Heuristic", fyne.TextAlignTrailing,
-			fyne.TextStyle{}),
+		widget.NewLabelWithStyle("Heuristik:", fyne.TextAlignTrailing,
+			fyne.TextStyle{Bold: true}),
 		ip.heurSel,
 	)
 
 	ip.statusLbl = widget.NewLabel("Belum ada puzzle yang dimuat.")
-	ip.solveBtn = widget.NewButtonWithIcon("Solve", theme.ConfirmIcon(), ip.solve)
+	ip.solveBtn = widget.NewButton("⚙  SOLVE", ip.solve)
 	ip.solveBtn.Importance = widget.HighImportance
 
-	actionRow := container.NewBorder(nil, nil, ip.solveBtn, nil,
-		ip.statusLbl)
+	ip.saveBtn = widget.NewButton("💾 Simpan Solusi", ip.openSaveDialog)
+	ip.saveBtn.Disable()
+
+	btnRow := container.NewGridWithColumns(2, ip.solveBtn, ip.saveBtn)
+	actionRow := container.NewBorder(nil, nil, btnRow, nil, ip.statusLbl)
 
 	ip.content = container.NewVBox(fileRow, algoRow, actionRow)
 }
@@ -102,6 +109,8 @@ func (ip *inputPanel) tryLoadBoard(path string) {
 		return
 	}
 	ip.loadedBoard = b
+	ip.lastResult = nil
+	ip.saveBtn.Disable()
 	ip.statusLbl.SetText(fmt.Sprintf(
 		"Board %dx%d dimuat  |  %d checkpoint(s)",
 		b.Rows, b.Cols, b.NumberCount))
@@ -125,6 +134,7 @@ func (ip *inputPanel) solve() {
 	board := ip.loadedBoard
 
 	ip.solveBtn.Disable()
+	ip.saveBtn.Disable()
 	ip.statusLbl.SetText("Menyelesaikan…")
 
 	go func() {
@@ -133,21 +143,142 @@ func (ip *inputPanel) solve() {
 			Heuristic: heur,
 		})
 
+		ip.lastResult = result
+
 		fyne.Do(func() {
 			ip.solveBtn.Enable()
+
 			if !result.Found {
 				ip.statusLbl.SetText(fmt.Sprintf(
 					"Tidak ada solusi  |  iterasi: %d  |  waktu: %d ms",
 					result.Iterations, result.ElapsedMs))
+				ip.saveBtn.Disable()
 			} else {
 				ip.statusLbl.SetText(fmt.Sprintf(
 					"Solusi: %s  |  cost: %d  |  iterasi: %d  |  waktu: %d ms",
 					result.MovesString(), result.TotalCost,
 					result.Iterations, result.ElapsedMs))
+				ip.saveBtn.Enable()
 			}
 			ip.onResult(board, result)
 		})
 	}()
+}
+
+func (ip *inputPanel) openSaveDialog() {
+	if ip.lastResult == nil || !ip.lastResult.Found || ip.loadedBoard == nil {
+		return
+	}
+	fd := dialog.NewFileSave(func(wc fyne.URIWriteCloser, err error) {
+		if err != nil || wc == nil {
+			return
+		}
+		path := wc.URI().Path()
+		wc.Close()
+
+		if !strings.HasSuffix(path, ".txt") {
+			path += ".txt"
+		}
+
+		if saveErr := ip.saveSolution(path); saveErr != nil {
+			dialog.ShowError(fmt.Errorf("gagal menyimpan:\n%w", saveErr), ip.win)
+			return
+		}
+		dialog.ShowInformation("Berhasil",
+			fmt.Sprintf("Solusi disimpan pada:\n%s", path), ip.win)
+	}, ip.win)
+	fd.SetFilter(storage.NewExtensionFileFilter([]string{".txt"}))
+	fd.SetFileName("solusi.txt")
+	fd.Show()
+}
+
+func (ip *inputPanel) algoLabel() string {
+	switch ip.algoSel.Selected {
+	case "UCS":
+		return "UCS (Uniform Cost Search)"
+	case "GBFS":
+		return "GBFS (Greedy Best-First Search)"
+	case "IDA*":
+		return "IDA* (Iterative Deepening A*)"
+	default:
+		return "A* (A-Star Search)"
+	}
+}
+
+func (ip *inputPanel) heurLabel() string {
+	if ip.algoSel.Selected == "UCS" {
+		return "-"
+	}
+	switch ip.heurSel.Selected {
+	case heurOpts1():
+		return "H1 - Manhattan Distance"
+	case heurOpts3():
+		return "H3 - Euclidean Distance"
+	default:
+		return "H2 - Checkpoint Chain"
+	}
+}
+
+func (ip *inputPanel) saveSolution(path string) error {
+	board  := ip.loadedBoard
+	result := ip.lastResult
+
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	w := bufio.NewWriter(f)
+
+	fmt.Fprintf(w, "Algoritma             : %s\n", ip.algoLabel())
+	fmt.Fprintf(w, "Heuristik             : %s\n", ip.heurLabel())
+	fmt.Fprintf(w, "Solusi Yang Ditemukan : %s\n", result.MovesString())
+	fmt.Fprintf(w, "Cost dari Solusi      : %d\n\n", result.TotalCost)
+
+	fmt.Fprintln(w, "Initial")
+	writeBoardState(w, board, core.InitialState(board))
+
+	for i, step := range result.Steps {
+		fmt.Fprintf(w, "\nStep %d : %c\n", i+1, rune(step.Move))
+		writeBoardState(w, board, step.StateAfter)
+	}
+
+	// Footer
+	fmt.Fprintf(w, "\n>> Waktu eksekusi: %d ms\n", result.ElapsedMs)
+	fmt.Fprintf(w, ">> Banyak iterasi yang dilakukan: %d iterasi\n", result.Iterations)
+
+	return w.Flush()
+}
+
+func writeBoardState(w *bufio.Writer, board *core.Board, state core.State) {
+	for r := 0; r < board.Rows; r++ {
+		for c := 0; c < board.Cols; c++ {
+			p := core.Point{Row: r, Col: c}
+			if p == state.Pos {
+				fmt.Fprint(w, "Z")
+				continue
+			}
+			cell := board.Cells[r][c]
+			switch cell.Type {
+			case core.CellPath, core.CellStart:
+				fmt.Fprint(w, "*")
+			case core.CellWall:
+				fmt.Fprint(w, "X")
+			case core.CellLava:
+				fmt.Fprint(w, "L")
+			case core.CellGoal:
+				fmt.Fprint(w, "O")
+			case core.CellNumber:
+				if int(cell.Number) < int(state.NextCheckpoint) {
+					fmt.Fprint(w, "*")
+				} else {
+					fmt.Fprintf(w, "%d", cell.Number)
+				}
+			}
+		}
+		fmt.Fprintln(w)
+	}
 }
 
 func (ip *inputPanel) parseConfig() (core.AlgorithmType, core.HeuristicType) {
