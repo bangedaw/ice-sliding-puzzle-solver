@@ -1,4 +1,4 @@
-# Tucil3_13524036 — Ice Sliding Puzzle Solver
+# Ice Sliding Puzzle Solver
 
 Tugas Kecil 3 IF2211 Strategi Algoritma  
 Semester II 2025/2026 — Institut Teknologi Bandung
